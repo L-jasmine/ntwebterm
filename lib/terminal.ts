@@ -70,6 +70,7 @@ export class Terminal implements ITerminalCore {
   public rows: number;
   public element?: HTMLElement;
   public textarea?: HTMLTextAreaElement;
+  private preedit?: HTMLSpanElement;
 
   // Buffer API (xterm.js compatibility)
   public readonly buffer: BufferNamespace;
@@ -768,7 +769,8 @@ export class Terminal implements ITerminalCore {
           this.selectionManager?.clearSelection();
           this.paste(text);
         },
-        { macOptionIsMeta: () => this.options.macOptionIsMeta === true }
+        { macOptionIsMeta: () => this.options.macOptionIsMeta === true },
+        (text) => this.showPreedit(text)
       );
 
       // Create selection manager (pass textarea for context menu positioning)
@@ -1819,6 +1821,29 @@ export class Terminal implements ITerminalCore {
     return true;
   }
 
+  // Keep uncommitted text outside the VT buffer and the native textarea:
+  // changing either would interfere with IME editing or duplicate input.
+  private showPreedit(text: string): void {
+    if (!text || !this.element) {
+      this.preedit?.remove();
+      this.preedit = undefined;
+      return;
+    }
+    if (!this.preedit) {
+      const view = document.createElement('span');
+      view.className = 'ntwebterm-preedit';
+      view.setAttribute('aria-hidden', 'true');
+      view.style.cssText =
+        'position:absolute;z-index:1;pointer-events:none;user-select:none;white-space:pre;' +
+        'overflow:hidden;width:max-content;text-decoration:underline;text-underline-offset:2px;';
+      this.element.appendChild(view);
+      this.preedit = view;
+    }
+    this.preedit.textContent = text;
+    this.syncImePosition();
+    this.preedit.scrollLeft = this.preedit.scrollWidth;
+  }
+
   // IMEs anchor their candidate window to the native caret, not the canvas.
   // Use layout pixels so a centered canvas and ancestor zoom apply exactly once.
   private syncImePosition(): void {
@@ -1834,6 +1859,25 @@ export class Terminal implements ITerminalCore {
     if (style.getPropertyValue('--ime-offset') !== offset)
       style.setProperty('--ime-offset', offset);
     if (style.lineHeight !== `${height}px`) style.lineHeight = `${height}px`;
+
+    if (this.preedit) {
+      const view = this.preedit.style;
+      const theme = this.options.theme;
+      view.fontFamily = this.options.fontFamily;
+      view.fontSize = `${this.options.fontSize}px`;
+      view.lineHeight = `${height}px`;
+      view.color = theme?.foreground ?? DEFAULT_THEME.foreground;
+      // A transparent terminal still needs to mask the underlying block cursor.
+      const fg = this.parseColorToHex(view.color) ?? 0xd4d4d4;
+      const lightText = 299 * (fg >> 16) + 587 * ((fg >> 8) & 255) + 114 * (fg & 255) > 128000;
+      const bg = theme?.background ?? DEFAULT_THEME.background;
+      view.background = `linear-gradient(${bg}, ${bg}) ${lightText ? DEFAULT_THEME.background : '#fff'}`;
+      view.top = `${y}px`;
+      view.maxWidth = `${this.cols * width}px`;
+      // Shift left only when the text would overflow the last column.
+      const right = this.canvas.offsetLeft + this.cols * width;
+      view.left = `${Math.min(x, right - this.preedit.offsetWidth)}px`;
+    }
   }
 
   private renderTick = (): void => {
@@ -1977,6 +2021,8 @@ export class Terminal implements ITerminalCore {
       this.canvas.parentNode.removeChild(this.canvas);
       this.canvas = undefined;
     }
+
+    this.showPreedit('');
 
     // Remove textarea from DOM
     if (this.textarea && this.textarea.parentNode) {
@@ -2297,7 +2343,10 @@ export class Terminal implements ITerminalCore {
   }
 
   private handleFocusIn = (e: FocusEvent): void => this.reportFocus(true, e);
-  private handleFocusOut = (e: FocusEvent): void => this.reportFocus(false, e);
+  private handleFocusOut = (e: FocusEvent): void => {
+    if (e.target === this.textarea) this.showPreedit('');
+    this.reportFocus(false, e);
+  };
 
   private handleMouseLeave = (): void => {
     // Clear hyperlink underline

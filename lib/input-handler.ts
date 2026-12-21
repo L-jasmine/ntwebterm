@@ -295,6 +295,7 @@ export class InputHandler {
    * @param onPaste - Optional sink for pasted text; the terminal routes it through
    *   libghostty-vt. Without it the raw text is sent to onData.
    * @param keyboardOptions - Optional platform and Option-key behavior
+   * @param onPreedit - Display uncommitted IME text; an empty string clears it.
    */
   constructor(
     ghostty: Ghostty,
@@ -309,7 +310,8 @@ export class InputHandler {
     mouseConfig?: MouseTrackingConfig,
     getTerminal?: () => GhosttyTerminal | undefined,
     onPaste?: (text: string) => void,
-    keyboardOptions: InputHandlerKeyboardOptions = {}
+    keyboardOptions: InputHandlerKeyboardOptions = {},
+    private readonly onPreedit?: (text: string) => void
   ) {
     this.encoder = ghostty.createKeyEncoder();
     // DEC mode 1036 (alt_esc_prefix) defaults to true in Ghostty
@@ -893,11 +895,9 @@ export class InputHandler {
   /**
    * Handle compositionupdate event
    */
-  private handleCompositionUpdate(_event: CompositionEvent): void {
-    if (this.isDisposed) return;
-    // We could track the current composition string here if we wanted to
-    // display it in a custom way, but for now we rely on the browser's
-    // input method editor UI.
+  private handleCompositionUpdate(event: CompositionEvent): void {
+    if (this.isDisposed || !this.isComposing) return;
+    this.onPreedit?.(event.data);
   }
 
   /**
@@ -906,6 +906,7 @@ export class InputHandler {
   private handleCompositionEnd(event: CompositionEvent): void {
     if (this.isDisposed) return;
     this.isComposing = false;
+    this.onPreedit?.('');
 
     const data = event.data;
     if (data && data.length > 0) {

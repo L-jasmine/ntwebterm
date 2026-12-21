@@ -1702,6 +1702,42 @@ describe('BiDi link hit-testing (visualColToLogical)', () => {
   });
 });
 
+test('IME preedit stays local until commit and clears on cancellation, blur and disposal', async () => {
+  const term = await createIsolatedTerminal({ cols: 80, rows: 24 });
+  const host = document.createElement('div');
+  await term.open(host);
+  const sent: string[] = [];
+  term.onData((data) => sent.push(data));
+  const input = term.textarea!;
+  const compose = (type: string, data = '') =>
+    input.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { data }));
+  const view = () => host.querySelector('.ntwebterm-preedit');
+  try {
+    compose('compositionstart');
+    compose('compositionupdate', 'nihao');
+    expect(view()?.textContent).toBe('nihao');
+    compose('compositionupdate', 'ni');
+    expect(view()?.textContent).toBe('ni');
+    expect(sent).toEqual([]);
+    compose('compositionend', '你');
+    expect(view()).toBeNull();
+    expect(sent).toEqual(['你']);
+    for (const event of ['compositionend', 'focusout']) {
+      compose('compositionstart');
+      compose('compositionupdate', 'hao');
+      compose(event);
+      expect(view()).toBeNull();
+    }
+    expect(sent).toEqual(['你']);
+    compose('compositionstart');
+    compose('compositionupdate', '<b>');
+    expect(view()?.childElementCount).toBe(0);
+  } finally {
+    term.dispose();
+  }
+  expect(view()).toBeNull();
+});
+
 test('IME follows the cursor in canvas layout pixels, including after a context menu', async () => {
   const term = await createIsolatedTerminal({ cols: 80, rows: 24 });
   await term.open(document.createElement('div'));
